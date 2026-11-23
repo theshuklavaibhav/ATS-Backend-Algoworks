@@ -17,7 +17,8 @@ class Settings(BaseSettings):
 
     jwt_secret: str
     jwt_algorithm: str = "HS256"
-    access_token_minutes: int = 60
+    access_token_minutes: int = 5
+    refresh_token_days: int = 7
 
     llm_provider: str = "anthropic"
     llm_model: str = "claude-sonnet-4-20250514"
