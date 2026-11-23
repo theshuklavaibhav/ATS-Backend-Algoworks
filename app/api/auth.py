@@ -47,11 +47,12 @@ async def signup(
             detail="User with this email already exists",
         )
 
+    assigned_role = data.role.strip() if data.role and data.role.strip() else "HR"
     new_user = User(
         name=data.name.strip(),
         email=clean_email,
         password_hash=hash_password(data.password.strip()),
-        role=data.role.strip() or "hr_recruiter",
+        role=assigned_role,
     )
     db.add(new_user)
     await db.commit()

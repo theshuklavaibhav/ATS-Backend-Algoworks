@@ -55,7 +55,7 @@ async def get_current_user(
 async def get_current_recruiter(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> User:
-    if current_user.role not in ("hr_recruiter", "admin"):
+    if current_user.role.lower() not in ("hr", "hr_recruiter", "admin"):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Insufficient permissions for this operation",

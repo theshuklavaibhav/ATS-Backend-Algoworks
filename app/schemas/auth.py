@@ -12,7 +12,7 @@ class UserSignupRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=150, description="Full name")
     email: Annotated[str, Field(min_length=3, max_length=255, description="Corporate email")]
     password: str = Field(..., min_length=6, max_length=128, description="Account password")
-    role: str = Field(default="hr_recruiter", max_length=50, description="Role in organization")
+    role: str | None = Field(default="HR", max_length=50, description="Role in organization")
 
     @field_validator("email")
     @classmethod
@@ -21,6 +21,13 @@ class UserSignupRequest(BaseModel):
         if not EMAIL_REGEX.match(clean):
             raise ValueError("Invalid email format")
         return clean
+
+    @field_validator("role", mode="before")
+    @classmethod
+    def normalize_role(cls, v: object) -> str:
+        if v is None or not str(v).strip():
+            return "HR"
+        return str(v).strip()
 
 
 class UserLoginRequest(BaseModel):

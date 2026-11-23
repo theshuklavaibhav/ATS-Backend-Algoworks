@@ -60,6 +60,76 @@ async def test_signup_new_user_and_get_me(client: AsyncClient) -> None:
     assert "X-Process-Time" in me_res.headers
 
 
+async def test_signup_without_role_defaults_to_hr(client: AsyncClient) -> None:
+    unique_suffix = str(uuid.uuid4())[:8]
+    email = f"no.role.{unique_suffix}@algoworks.com"
+    # Notice: role key is intentionally omitted from payload
+    payload = {
+        "name": "Default HR Recruiter",
+        "email": email,
+        "password": "SecurePassword123!",
+    }
+
+    signup_res = await client.post("/api/auth/signup", json=payload)
+    assert signup_res.status_code == 201
+    user = signup_res.json()["user"]
+    assert user["role"] == "HR"
+
+    # Verify /me returns role as HR
+    token = signup_res.json()["access_token"]
+    me_res = await client.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert me_res.status_code == 200
+    assert me_res.json()["role"] == "HR"
+
+
+async def test_signup_with_null_or_empty_role_defaults_to_hr(client: AsyncClient) -> None:
+    # Test with role: None
+    suffix1 = str(uuid.uuid4())[:8]
+    res1 = await client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Null Role User",
+            "email": f"null.role.{suffix1}@algoworks.com",
+            "password": "SecurePassword123!",
+            "role": None,
+        },
+    )
+    assert res1.status_code == 201
+    assert res1.json()["user"]["role"] == "HR"
+
+    # Test with role: empty whitespace string
+    suffix2 = str(uuid.uuid4())[:8]
+    res2 = await client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Empty Role User",
+            "email": f"empty.role.{suffix2}@algoworks.com",
+            "password": "SecurePassword123!",
+            "role": "   ",
+        },
+    )
+    assert res2.status_code == 201
+    assert res2.json()["user"]["role"] == "HR"
+
+
+async def test_signup_with_explicit_custom_role(client: AsyncClient) -> None:
+    suffix = str(uuid.uuid4())[:8]
+    res = await client.post(
+        "/api/auth/signup",
+        json={
+            "name": "Admin User",
+            "email": f"admin.{suffix}@algoworks.com",
+            "password": "SecurePassword123!",
+            "role": "admin",
+        },
+    )
+    assert res.status_code == 201
+    assert res.json()["user"]["role"] == "admin"
+
+
 async def test_signup_duplicate_email(client: AsyncClient) -> None:
     payload = {
         "name": "Harshit Duplicate",
