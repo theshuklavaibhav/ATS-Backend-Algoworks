@@ -24,7 +24,10 @@ class Settings(BaseSettings):
     llm_model: str = "claude-sonnet-4-20250514"
     anthropic_api_key: str = ""
 
-    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    cors_origins: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+    ]
 
     max_resumes: int = 20
     max_file_mb: int = 5
@@ -34,10 +37,12 @@ class Settings(BaseSettings):
     @classmethod
     def parse_cors_origins(cls, v: object) -> list[str]:
         if isinstance(v, str):
-            return [origin.strip() for origin in v.split(",") if origin.strip()]
-        if isinstance(v, list):
-            return [str(origin).strip() for origin in v]
-        return []
+            origins = v.split(",")
+        elif isinstance(v, list):
+            origins = [str(origin) for origin in v]
+        else:
+            return []
+        return [cleaned for origin in origins if (cleaned := origin.strip().rstrip("/"))]
 
 
 settings = Settings()
