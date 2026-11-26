@@ -10,10 +10,12 @@ from app.api.health import router as health_router
 from app.core.config import settings
 from app.core.middleware import JWTAuthMiddleware
 from app.db import engine
+from app.services.startup import run_startup_sweep
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    await run_startup_sweep()
     yield
     await engine.dispose()
 
