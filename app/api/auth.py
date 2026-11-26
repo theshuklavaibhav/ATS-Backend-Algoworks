@@ -211,3 +211,11 @@ async def get_users(
 ) -> list[UserResponse]:
     users = await db.scalars(select(User).order_by(User.created_at.asc()))
     return [UserResponse.model_validate(u) for u in users]
+
+
+@router.post(
+    "/logout",
+    summary="Log out current user (client clears JWT tokens)",
+)
+async def logout() -> dict[str, str]:
+    return {"message": "Logged out successfully"}

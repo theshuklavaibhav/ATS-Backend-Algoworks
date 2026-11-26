@@ -155,3 +155,7 @@ class AnalysisHistoryResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+class AnalysisCreateResponse(BaseModel):
+    job_id: uuid.UUID
+    status: str
+    total_resumes: int

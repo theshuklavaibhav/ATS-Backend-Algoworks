@@ -17,12 +17,14 @@ class Settings(BaseSettings):
 
     jwt_secret: str
     jwt_algorithm: str = "HS256"
-    access_token_minutes: int = 5
+    access_token_minutes: int = 60
     refresh_token_days: int = 7
 
-    llm_provider: str = "anthropic"
-    llm_model: str = "claude-sonnet-4-20250514"
+    llm_provider: str = "claude"
+    llm_model: str = "claude-haiku-5-5"
     anthropic_api_key: str = ""
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
 
     cors_origins: Annotated[list[str], NoDecode] = [
         "http://localhost:3000",
