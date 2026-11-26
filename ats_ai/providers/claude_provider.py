@@ -33,7 +33,6 @@ class ClaudeProvider(BaseProvider):
             resp = self._client.messages.create(
                 model=self.model,
                 max_tokens=self._settings.max_output_tokens,
-                temperature=self._settings.temperature,
                 system=system,
                 messages=[{"role": "user", "content": user}],
             )
