@@ -34,6 +34,7 @@ COPY --from=builder /opt/venv /opt/venv
 ENV PATH="/opt/venv/bin:$PATH"
 
 COPY app ./app
+COPY ats_ai ./ats_ai
 COPY alembic ./alembic
 COPY alembic.ini ./
 
