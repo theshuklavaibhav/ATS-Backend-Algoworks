@@ -46,18 +46,23 @@ def normalize_weights(section_weights: dict[str, float] | None) -> dict[str, flo
 
 
 def compute_weighted_score(
-    section_scores: dict[str, float],
+    section_scores: dict[str, float | None],
     section_weights: dict[str, float] | None = None,
 ) -> tuple[float, str, dict[str, float]]:
-    weights = normalize_weights(section_weights)
-    weighted_points: dict[str, float] = {}
+    base_weights = normalize_weights(section_weights)
+    applicable_keys = [k for k in SECTION_KEYS if section_scores.get(k) is not None]
+    applicable_weight_sum = sum(base_weights[k] for k in applicable_keys)
+
+    weighted_points: dict[str, float] = {k: 0.0 for k in SECTION_KEYS}
     total_score = 0.0
 
-    for key in SECTION_KEYS:
-        clamped = clamp_score(section_scores.get(key, 0.0))
-        pts = round((clamped * weights[key]) / 100.0, 2)
-        weighted_points[key] = pts
-        total_score += (clamped * weights[key]) / 100.0
+    if applicable_weight_sum > 0:
+        for key in applicable_keys:
+            clamped = clamp_score(float(section_scores[key]))  # type: ignore[arg-type]
+            effective_weight = (base_weights[key] / applicable_weight_sum) * 100.0
+            pts = round((clamped * effective_weight) / 100.0, 2)
+            weighted_points[key] = pts
+            total_score += (clamped * effective_weight) / 100.0
 
     overall = round(clamp_score(total_score), 2)
     return overall, compute_verdict(overall), weighted_points
@@ -88,7 +93,7 @@ async def _upsert_resume_score(
     db: AsyncSession,
     resume: Resume,
     weights: dict[str, float] | None,
-    raw_scores: dict[str, float],
+    raw_scores: dict[str, float | None],
     candidate_name: str | None,
     summary: str | None,
     details_payload: dict[str, Any],
@@ -106,10 +111,10 @@ async def _upsert_resume_score(
     score_row.overall_score = to_decimal(overall)
     score_row.verdict = verdict
     score_row.summary = summary
-    score_row.skills_score = to_decimal(raw_scores.get("skills", 0.0))
-    score_row.experience_score = to_decimal(raw_scores.get("experience", 0.0))
-    score_row.education_score = to_decimal(raw_scores.get("education", 0.0))
-    score_row.certifications_score = to_decimal(raw_scores.get("certifications", 0.0))
+    score_row.skills_score = to_decimal(raw_scores.get("skills") or 0.0)
+    score_row.experience_score = to_decimal(raw_scores.get("experience") or 0.0)
+    score_row.education_score = to_decimal(raw_scores.get("education") or 0.0)
+    score_row.certifications_score = to_decimal(raw_scores.get("certifications") or 0.0)
     score_row.details = details_payload
     score_row.model_used = model_used
 
@@ -134,7 +139,7 @@ async def persist_resume_score(
     job = await db.scalar(select(AnalysisJob).where(AnalysisJob.id == resume.job_id))
     weights = job.section_weights if job else DEFAULT_WEIGHTS
 
-    raw_scores = {
+    raw_scores: dict[str, float | None] = {
         "skills": evaluation.sections.skills.score,
         "experience": evaluation.sections.experience.score,
         "education": evaluation.sections.education.score,
@@ -195,7 +200,7 @@ async def persist_ats_ai_response(
             resume.error_message = item.error_message or "AI analysis failed"
             continue
 
-        details_payload = dict(item.details)
+        details_payload = dict(item.details or {})
         if item.report_text is not None:
             details_payload["report_text"] = item.report_text
 
@@ -206,7 +211,7 @@ async def persist_ats_ai_response(
             db=db,
             resume=resume,
             weights=job.section_weights,
-            raw_scores=item.section_scores,
+            raw_scores=item.section_scores or {},
             candidate_name=candidate_name,
             summary=summary,
             details_payload=details_payload,

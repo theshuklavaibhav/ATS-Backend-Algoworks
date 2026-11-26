@@ -80,17 +80,14 @@ async def process_analysis_job(
                 provider=provider,
                 settings=ats_settings,
             )
+        async with AsyncSessionLocal() as db:
+            await persist_ats_ai_response(db, job_id, response)
     except (RequestError, ConfigError, ProviderError) as exc:
         logger.warning("AI analysis failed for job %s: %s", job_id, exc)
         await _fail_job_resumes(job_id, runnable_ids, str(exc))
-        return
     except Exception:
         logger.exception("Unexpected worker error for job %s", job_id)
         await _fail_job_resumes(job_id, runnable_ids, "AI processing failed unexpectedly.")
-        return
-
-    async with AsyncSessionLocal() as db:
-        await persist_ats_ai_response(db, job_id, response)
 
 
 async def _fail_job_resumes(

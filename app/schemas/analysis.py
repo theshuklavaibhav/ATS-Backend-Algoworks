@@ -35,8 +35,8 @@ class ATSResultItem(BaseModel):
     candidate_name: str | None = None
     overall_score: float | None = None
     verdict: str | None = None
-    section_scores: dict[str, float] = Field(default_factory=dict)
-    details: dict[str, Any] = Field(default_factory=dict)
+    section_scores: dict[str, float | None] | None = None
+    details: dict[str, Any] | None = None
     report_text: str | None = None
     summary: str | None = None
     error_message: str | None = None
@@ -155,6 +155,8 @@ class AnalysisHistoryResponse(BaseModel):
     page: int
     page_size: int
     total_pages: int
+
+
 class AnalysisCreateResponse(BaseModel):
     job_id: uuid.UUID
     status: str
