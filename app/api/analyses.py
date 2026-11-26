@@ -1,17 +1,30 @@
+import json
 import math
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    UploadFile,
+    status,
+)
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.deps import get_current_recruiter
+from app.core.config import settings
 from app.db import get_db
 from app.models import AnalysisJob, Resume, User
 from app.schemas.analysis import (
+    AnalysisCreateResponse,
     AnalysisHistoryItem,
     AnalysisHistoryResponse,
     AnalysisJobDetailResponse,
@@ -22,9 +35,190 @@ from app.schemas.analysis import (
     SectionCardSummary,
     SectionDetailItem,
 )
+from app.services.parser import (
+    ALLOWED_EXTENSIONS,
+    FileParseError,
+    extract_text_async,
+    get_file_extension,
+)
 from app.services.scoring import DEFAULT_WEIGHTS, SECTION_KEYS, normalize_weights
+from app.services.storage import DatabaseStorage
+from app.workers.analyzer import process_analysis_job
 
 router = APIRouter(prefix="/api/analyses", tags=["analyses"])
+
+
+def _parse_section_weights(raw_weights: str | None) -> dict[str, float]:
+    if not raw_weights or not raw_weights.strip():
+        return {k: int(v) for k, v in DEFAULT_WEIGHTS.items()}
+    try:
+        parsed = json.loads(raw_weights)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="section_weights must be valid JSON",
+        ) from exc
+
+    if not isinstance(parsed, dict) or set(parsed.keys()) != set(SECTION_KEYS):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"section_weights must contain exact keys: {', '.join(SECTION_KEYS)}",
+        )
+
+    weights: dict[str, float] = {}
+    for key in SECTION_KEYS:
+        val = parsed[key]
+        if not isinstance(val, (int, float)) or val < 0:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Weight for {key} must be a non-negative number",
+            )
+        weights[key] = float(val)
+
+    if round(sum(weights.values()), 2) != 100.0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="section_weights must add up to 100",
+        )
+    return {k: int(v) if float(v).is_integer() else v for k, v in weights.items()}
+
+
+@router.post(
+    "",
+    response_model=AnalysisCreateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def create_analysis(
+    background_tasks: BackgroundTasks,
+    current_user: Annotated[User, Depends(get_current_recruiter)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    resumes: Annotated[list[UploadFile], File()],
+    jd_text: Annotated[str | None, Form()] = None,
+    jd_file: Annotated[UploadFile | None, File()] = None,
+    jd_title: Annotated[str | None, Form()] = None,
+    section_weights: Annotated[str | None, Form()] = None,
+    provider: Annotated[str | None, Form()] = None,
+    model: Annotated[str | None, Form()] = None,
+) -> AnalysisCreateResponse:
+    if not resumes or len(resumes) > settings.max_resumes:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Upload between 1 and {settings.max_resumes} resumes",
+        )
+
+    max_bytes = settings.max_file_mb * 1024 * 1024
+    storage = DatabaseStorage(db)
+    job_id = uuid.uuid4()
+
+    resolved_jd_text = (jd_text or "").strip()
+    jd_file_path: str | None = None
+
+    if jd_file is not None and jd_file.filename:
+        jd_ext = get_file_extension(jd_file.filename)
+        if jd_ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported JD file type: .{jd_ext}",
+            )
+        jd_bytes = await jd_file.read()
+        if len(jd_bytes) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"JD file exceeds {settings.max_file_mb} MB limit",
+            )
+        jd_file_path = await storage.save(
+            storage_key=f"jobs/{job_id}/jd_{jd_file.filename}",
+            filename=jd_file.filename,
+            content_type=jd_file.content_type or "application/octet-stream",
+            data=jd_bytes,
+        )
+        if not resolved_jd_text:
+            try:
+                _, resolved_jd_text = await extract_text_async(jd_file.filename, jd_bytes)
+            except FileParseError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Could not read JD file: {exc}",
+                ) from exc
+
+    if not resolved_jd_text:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Provide either jd_text or a readable jd_file",
+        )
+
+    parsed_weights = _parse_section_weights(section_weights)
+
+    resume_rows: list[Resume] = []
+    for upload in resumes:
+        filename = upload.filename or "resume.txt"
+        ext = get_file_extension(filename)
+        if ext not in ALLOWED_EXTENSIONS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported resume file type for {filename}: .{ext}",
+            )
+        file_bytes = await upload.read()
+        if len(file_bytes) > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Resume {filename} exceeds {settings.max_file_mb} MB limit",
+            )
+
+        resume_id = uuid.uuid4()
+        stored_path = await storage.save(
+            storage_key=f"jobs/{job_id}/resumes/{resume_id}_{filename}",
+            filename=filename,
+            content_type=upload.content_type or "application/octet-stream",
+            data=file_bytes,
+        )
+
+        extracted: str | None = None
+        resume_status = "pending"
+        error_msg: str | None = None
+        try:
+            _, extracted = await extract_text_async(filename, file_bytes)
+        except FileParseError as exc:
+            resume_status = "failed"
+            error_msg = str(exc)
+
+        resume_rows.append(
+            Resume(
+                id=resume_id,
+                job_id=job_id,
+                original_filename=filename,
+                file_path=stored_path,
+                file_type=ext,
+                extracted_text=extracted,
+                status=resume_status,
+                error_message=error_msg,
+            )
+        )
+
+    job_status = "failed" if all(r.status == "failed" for r in resume_rows) else "queued"
+    job = AnalysisJob(
+        id=job_id,
+        user_id=current_user.id,
+        jd_title=jd_title.strip() if jd_title and jd_title.strip() else None,
+        jd_text=resolved_jd_text,
+        jd_file_path=jd_file_path,
+        section_weights=parsed_weights,
+        status=job_status,
+        total_resumes=len(resume_rows),
+        completed_at=datetime.now(UTC) if job_status == "failed" else None,
+    )
+    db.add(job)
+    db.add_all(resume_rows)
+    await db.commit()
+
+    if job_status != "failed":
+        background_tasks.add_task(process_analysis_job, job_id, provider, model)
+
+    return AnalysisCreateResponse(
+        job_id=job_id,
+        status=job_status,
+        total_resumes=len(resume_rows),
+    )
 
 
 def _extract_sections_map(details: dict[str, Any] | None) -> dict[str, Any]:
