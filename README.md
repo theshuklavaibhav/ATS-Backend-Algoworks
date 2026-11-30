@@ -21,6 +21,12 @@ FastAPI + async SQLAlchemy 2.0 backend for the internal Algoworks HR ATS Score C
 - Run tests: `docker compose run --rm api pytest -q` (`make test`)
 - Run linter: `docker compose run --rm api ruff check .` (`make lint`)
 
+## Warm Cron
+- `.github/workflows/warm-api.yml` pings `/api/warm` every 15 minutes to keep the Render service warm.
+- The workflow file must be committed to the default branch (`main`) for GitHub Actions to schedule it.
+- Override the fallback URL with the `RENDER_WARM_URL` repository secret or variable; manual runs are available via `workflow_dispatch`.
+- The in-app keep-alive loop is a fallback: set `KEEP_ALIVE_ENABLED=true` and `KEEP_ALIVE_URL` (or rely on Render's `RENDER_EXTERNAL_URL`), with `KEEP_ALIVE_IDLE_SECONDS` below Render's idle timeout.
+
 ## Adding a Dependency
 1. Add the package to `requirements.txt` (runtime) or `requirements-dev.txt` (dev-only).
 2. Re-pin inside Docker if needed and rebuild: `docker compose build --no-cache api && docker compose up -d`.

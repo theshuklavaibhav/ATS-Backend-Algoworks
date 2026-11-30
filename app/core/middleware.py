@@ -4,6 +4,7 @@ from starlette.datastructures import Headers, MutableHeaders
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.security import decode_access_token
+from app.services.keep_alive import touch_activity
 
 
 class JWTAuthMiddleware:
@@ -14,6 +15,8 @@ class JWTAuthMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+
+        touch_activity()
 
         # Sanitize accidental trailing whitespace in URL path (e.g., from copy-paste in Postman)
         if isinstance(scope.get("path"), str) and scope["path"] != scope["path"].rstrip():
