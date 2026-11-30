@@ -21,7 +21,6 @@ class Settings(BaseSettings):
     refresh_token_days: int = 7
 
     llm_provider: str = "claude"
-    llm_model: str = "claude-haiku-5-5"
     anthropic_api_key: str = ""
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.5-flash"
@@ -34,6 +33,31 @@ class Settings(BaseSettings):
     max_resumes: int = 20
     max_file_mb: int = 5
     llm_concurrency: int = 4
+
+    render_external_url: str = ""
+    keep_alive_enabled: bool | None = None
+    keep_alive_url: str = ""
+    keep_alive_idle_seconds: int = 720
+    keep_alive_check_interval_seconds: int = 60
+
+    @property
+    def effective_keep_alive_url(self) -> str:
+        return (self.keep_alive_url or self.render_external_url).strip().rstrip("/")
+
+    @property
+    def is_keep_alive_enabled(self) -> bool:
+        if not self.effective_keep_alive_url:
+            return False
+        if self.keep_alive_enabled is None:
+            return True
+        return self.keep_alive_enabled
+
+    @field_validator("keep_alive_enabled", mode="before")
+    @classmethod
+    def parse_keep_alive_enabled(cls, v: object) -> object:
+        if isinstance(v, str) and not v.strip():
+            return None
+        return v
 
     @field_validator("cors_origins", mode="before")
     @classmethod

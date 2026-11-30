@@ -1,0 +1,34 @@
+name: Keep Render Backend Warm
+
+on:
+  schedule:
+    # Business requirement: warm the backend every 15 minutes.
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: warm-api-cron
+  cancel-in-progress: true
+
+jobs:
+  warm-api:
+    name: Ping /api/warm
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_URL: ${{ secrets.RENDER_WARM_URL || vars.RENDER_WARM_URL || 'https://ats-backend-algoworks.onrender.com' }}
+    steps:
+      - name: Hit backend /api/warm endpoint
+        run: |
+          WARM_URL="${BASE_URL%/}/api/warm"
+          echo "Warming $WARM_URL"
+          response=$(curl --fail --show-error --silent \
+            --max-time 30 \
+            --retry 3 \
+            --retry-delay 5 \
+            --retry-all-errors \
+            "$WARM_URL")
+          echo "Response: $response"
+          echo "$response" | grep -q '"status":"warm"'

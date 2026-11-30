@@ -12,6 +12,7 @@ from app.api.health import router as health_router
 from app.core.config import settings
 from app.core.middleware import JWTAuthMiddleware
 from app.db import engine
+from app.services.keep_alive import start_keep_alive, stop_keep_alive
 from app.services.startup import run_startup_sweep
 
 
@@ -42,8 +43,12 @@ def _patch_file_upload_schemas(obj: Any) -> None:
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await run_startup_sweep()
-    yield
-    await engine.dispose()
+    keep_alive_task = start_keep_alive()
+    try:
+        yield
+    finally:
+        await stop_keep_alive(keep_alive_task)
+        await engine.dispose()
 
 
 app = FastAPI(
