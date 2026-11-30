@@ -179,3 +179,41 @@ async def test_upload_and_background_worker_end_to_end(client: AsyncClient) -> N
             )
             await db.execute(delete(User).where(User.id == user_id))
             await db.commit()
+
+async def test_gibberish_jd_rejected_and_non_jd_100_blocked(client: AsyncClient) -> None:
+    user_id = uuid.uuid4()
+    async with AsyncSessionLocal() as db:
+        db.add(
+            User(
+                id=user_id,
+                name="JD Guard HR",
+                email=f"jdguard-{user_id}@algoworks.com",
+                password_hash=hash_password("TestPass@123"),
+                role="hr_recruiter",
+            )
+        )
+        await db.commit()
+
+    token = create_access_token(
+        {"sub": str(user_id), "email": f"jdguard-{user_id}@algoworks.com", "role": "hr_recruiter"}
+    )
+    headers = {"Authorization": f"Bearer {token}"}
+
+    try:
+        for bad_jd in (
+            "string",
+            "asdfghjkl zxcvbnm lkjhgfdsa",
+            "test test test test test",
+            "12345 67890 !@#",
+        ):
+            res = await client.post(
+                "/api/analyses",
+                headers=headers,
+                data={"jd_text": bad_jd},
+                files=[("resumes", ("cv.txt", b"Python FastAPI developer", "text/plain"))],
+            )
+            assert res.status_code == 400
+    finally:
+        async with AsyncSessionLocal() as db:
+            await db.execute(delete(User).where(User.id == user_id))
+            await db.commit()

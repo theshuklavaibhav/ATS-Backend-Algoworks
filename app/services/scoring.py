@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AnalysisJob, Resume, ResumeScore
-from app.schemas.analysis import ATSAnalyzeResponse, LLMEvaluationResult
+from app.schemas.analysis import ATSAnalyzeResponse, ATSResultItem, LLMEvaluationResult
 
 DEFAULT_WEIGHTS: dict[str, float] = {
     "skills": 35.0,
@@ -66,6 +66,21 @@ def compute_weighted_score(
 
     overall = round(clamp_score(total_score), 2)
     return overall, compute_verdict(overall), weighted_points
+
+
+def _is_non_jd_result(item: ATSResultItem) -> bool:
+    scores = item.section_scores or {}
+    details = item.details or {}
+    sections_map = details.get("sections") if isinstance(details.get("sections"), dict) else details
+
+    for key in ("skills", "experience", "education"):
+        score_val = scores.get(key)
+        sec = sections_map.get(key, {}) if isinstance(sections_map, dict) else {}
+        matched = sec.get("matched", []) if isinstance(sec, dict) else []
+        missing = sec.get("missing", []) if isinstance(sec, dict) else []
+        if score_val != 100 or matched or missing:
+            return False
+    return True
 
 
 async def refresh_job_status(db: AsyncSession, job_id: uuid.UUID) -> None:
@@ -198,6 +213,13 @@ async def persist_ats_ai_response(
         if item.status == "failed":
             resume.status = "failed"
             resume.error_message = item.error_message or "AI analysis failed"
+            continue
+
+        if _is_non_jd_result(item):
+            resume.status = "failed"
+            resume.error_message = (
+                "Job description did not contain recognizable hiring requirements."
+            )
             continue
 
         details_payload = dict(item.details or {})

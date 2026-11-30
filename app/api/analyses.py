@@ -1,5 +1,6 @@
 import json
 import math
+import re
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Annotated, Any
@@ -46,6 +47,43 @@ from app.services.storage import DatabaseStorage
 from app.workers.analyzer import process_analysis_job
 
 router = APIRouter(prefix="/api/analyses", tags=["analyses"])
+
+
+def _looks_like_real_word(word: str) -> bool:
+    lower = word.lower()
+    if len(lower) == 1:
+        return lower in {"a", "i", "c", "r"}
+    if len(lower) > 30:
+        return False
+    if re.search(r"(.)\1{3,}", lower):
+        return False
+    if re.search(r"[bcdfghjklmnpqrstvwxz]{6,}", lower):
+        return False
+    has_vowel = bool(re.search(r"[aeiouy]", lower))
+    is_short_acronym = word.isupper() and 2 <= len(word) <= 6
+    return has_vowel or is_short_acronym
+
+
+def _validate_jd_text(jd_text: str) -> None:
+    cleaned = jd_text.strip()
+    words = re.findall(r"[A-Za-z]+", cleaned)
+    real_words = [w for w in words if _looks_like_real_word(w)]
+    unique_real = {w.lower() for w in real_words}
+
+    if len(cleaned) < 20 or len(real_words) < 4 or len(unique_real) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=(
+                "Please provide a valid job description with meaningful requirements "
+                "(at least 20 characters and 4 real words)."
+            ),
+        )
+
+    if len(words) >= 4 and (len(real_words) / len(words)) < 0.6:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Job description appears to be invalid or gibberish text.",
+        )
 
 
 def _parse_section_weights(raw_weights: str | None) -> dict[str, float]:
@@ -147,6 +185,7 @@ async def create_analysis(
             detail="Provide either jd_text or a readable jd_file",
         )
 
+    _validate_jd_text(resolved_jd_text)
     parsed_weights = _parse_section_weights(section_weights)
 
     resume_rows: list[Resume] = []
