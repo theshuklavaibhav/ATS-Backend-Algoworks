@@ -35,6 +35,7 @@ class ClaudeProvider(BaseProvider):
                 max_tokens=self._settings.max_output_tokens,
                 system=system,
                 messages=[{"role": "user", "content": user}],
+                temperature=0.7
             )
         except self._anthropic.APIError as e:
             # type + status only: never put request details or keys into messages
